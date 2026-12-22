@@ -65,3 +65,34 @@ def connect(path):
     create_tables(conn)
     return conn
 
+
+def upsert_many(conn, table, columns, rows):
+    """Save many rows. If a row's primary key already exists, replace that row.
+
+    rows must be a list of tuples, one tuple per row, with the values in the
+    same order as columns. Either every row is saved or none are.
+    Returns the number of rows saved.
+    """
+    table = check_name(table)
+
+    checked_columns = []
+    for column in columns:
+        checked_columns.append(check_name(column))
+
+    column_list = ", ".join(checked_columns)                    # ticker, date, ...
+    placeholder_list = ", ".join(["?"] * len(checked_columns))  # ?, ?, ...
+    sql = f"INSERT OR REPLACE INTO {table} ({column_list}) VALUES ({placeholder_list})"
+
+    try:
+        conn.executemany(sql, rows)  # run the statement once for every row
+        conn.commit()                # save everything permanently
+    except Exception:
+        conn.rollback()              # something failed: undo the whole batch
+        raise                        # then pass the error along so it isn't hidden
+
+    return len(rows)
+
+
+def query(conn, sql, params=()):
+    """Run a SELECT and return all the result rows as a list of tuples."""
+    return conn.execute(sql, params).fetchall()
