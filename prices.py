@@ -1,25 +1,21 @@
-"""Price ingestion: fetch from yfinance, reshape into rows, persist.
+"""Price ingestion: download prices from Yahoo, reshape them, save them.
 
-The pipeline is split into three steps so each can be tested alone:
-``fetch_history`` (network), ``history_to_rows`` (pure), ``ingest_prices``
-(orchestration).
+Three steps, each in its own function so each can be tested on its own:
+    fetch_history    - downloads from Yahoo (needs internet)
+    history_to_rows  - reshapes the downloaded table into rows (no internet)
+    ingest_prices    - runs both steps for every ticker and saves the results
 """
 
-from __future__ import annotations
-
-import logging
 import time
-from typing import Callable, Iterable
 
-import pandas as pd
 import yfinance as yf
 
-from db import Database
-
-logger = logging.getLogger(__name__)
+from db import upsert_many
 
 PRICE_TABLE = "daily_adjusted_prices"
-PRICE_COLUMNS = (
+
+# The column names, in the same order as the values in each row tuple below.
+PRICE_COLUMNS = [
     "ticker",
     "date",
     "open",
@@ -30,72 +26,69 @@ PRICE_COLUMNS = (
     "volume",
     "dividend_amount",
     "split_coefficient",
-)
+]
 
-# yfinance reports 0 for "no split today"; our schema uses 1.0 (a 1-for-1 split).
-_NO_SPLIT = 1.0
-
-HistoryFetcher = Callable[[str], pd.DataFrame]
+# Yahoo writes 0 when there was no stock split that day. Our table uses 1.0.
+NO_SPLIT = 1.0
 
 
-def fetch_history(ticker: str) -> pd.DataFrame:
-    """Download full daily history for one ticker. The only network call here."""
-    # auto_adjust=False keeps a separate "Adj Close" column next to raw "Close".
+def fetch_history(ticker):
+    """Download the full daily price history for one ticker."""
+    # auto_adjust=False keeps the raw "Close" next to a separate "Adj Close".
     history = yf.Ticker(ticker).history(period="max", auto_adjust=False, actions=True)
     if history.empty:
         raise ValueError(f"No data returned for {ticker}")
     return history
 
 
-def history_to_rows(ticker: str, history: pd.DataFrame) -> list[tuple]:
-    """Convert a yfinance DataFrame into tuples matching ``PRICE_COLUMNS``."""
+def history_to_rows(ticker, history):
+    """Turn Yahoo's table into a list of tuples, one tuple per trading day."""
     rows = []
-    for timestamp, row in history.iterrows():
+    for date, row in history.iterrows():
         split = float(row["Stock Splits"])
-        rows.append(
-            (
-                ticker,
-                timestamp.strftime("%Y-%m-%d"),
-                float(row["Open"]),
-                float(row["High"]),
-                float(row["Low"]),
-                float(row["Close"]),
-                float(row["Adj Close"]),
-                int(row["Volume"]),
-                float(row["Dividends"]),
-                split if split != 0 else _NO_SPLIT,
-            )
-        )
+        if split == 0:
+            split = NO_SPLIT
+
+        rows.append((
+            ticker,
+            date.strftime("%Y-%m-%d"),
+            float(row["Open"]),
+            float(row["High"]),
+            float(row["Low"]),
+            float(row["Close"]),
+            float(row["Adj Close"]),
+            int(row["Volume"]),
+            float(row["Dividends"]),
+            split,
+        ))
     return rows
 
 
-def ingest_prices(
-    db: Database,
-    tickers: Iterable[str],
-    fetcher: HistoryFetcher = fetch_history,
-    pause_seconds: float = 2.0,
-    sleep: Callable[[float], None] = time.sleep,
-) -> dict[str, int]:
-    """Fetch and store prices for each ticker; return rows stored per success.
+def ingest_prices(conn, tickers, fetcher=fetch_history, pause_seconds=2):
+    """Download and save prices for every ticker.
 
-    One failing ticker is logged and skipped so it can't abort the others.
-    ``fetcher`` and ``sleep`` are injectable so tests need no network or delay.
+    Returns a dictionary of {ticker: rows saved} for the tickers that worked.
+    A ticker that fails is skipped so it can't stop the others.
+
+    fetcher is the function used to download. It defaults to the real one, but
+    the tests hand in a fake so they don't need the internet.
     """
-    tickers = list(tickers)
-    stored: dict[str, int] = {}
+    stored = {}
 
-    for position, ticker in enumerate(tickers, start=1):
-        logger.info("Pulling %s (%d/%d)...", ticker, position, len(tickers))
+    for i, ticker in enumerate(tickers):
+        if i > 0:
+            time.sleep(pause_seconds)  # short pause between Yahoo requests
+
+        print(f"Pulling {ticker} ({i + 1}/{len(tickers)})...")
+
         try:
             history = fetcher(ticker)
-        except Exception as exc:  # third-party/network boundary: isolate failures
-            logger.warning("Failed to pull %s: %s", ticker, exc)
-        else:
-            rows = history_to_rows(ticker, history)
-            stored[ticker] = db.upsert_many(PRICE_TABLE, PRICE_COLUMNS, rows)
-            logger.info("Stored %d rows for %s", stored[ticker], ticker)
+        except Exception as error:  # any download problem: skip this ticker
+            print(f"Failed to pull {ticker}: {error}")
+            continue
 
-        if position < len(tickers):
-            sleep(pause_seconds)
+        rows = history_to_rows(ticker, history)
+        stored[ticker] = upsert_many(conn, PRICE_TABLE, PRICE_COLUMNS, rows)
+        print(f"Stored {stored[ticker]} rows for {ticker}")
 
     return stored
