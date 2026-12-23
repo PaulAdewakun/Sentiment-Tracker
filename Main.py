@@ -1,45 +1,38 @@
-"""Entry point: pull prices for the configured tickers into SQLite.
+"""Entry point: pull prices for the chosen tickers into the SQLite database.
 
 Usage:
     pip install -r requirements.txt
     python main.py
 """
 
-import logging
-from dataclasses import dataclass
-from pathlib import Path
-
-from db import Database
+from db import connect
 from prices import ingest_prices
 
+# Curated basket of GICS Energy-sector tickers.
+TICKERS = ["SU", "CNQ", "IMO", "SLB", "XOM"]
 
-@dataclass(frozen=True)
-class Settings:
-    """Immutable runtime configuration."""
+DB_PATH = "financialData.db"
 
-    # Curated basket of GICS Energy-sector tickers.
-    tickers: tuple[str, ...] = ("SU", "CNQ", "IMO", "SLB", "XOM")
-    db_path: Path = Path("financialData.db")
-    # Courtesy pause between Yahoo Finance requests to avoid throttling.
-    seconds_between_calls: float = 2.0
+# Pause between Yahoo Finance requests so we don't get throttled.
+SECONDS_BETWEEN_CALLS = 2
 
 
-def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    settings = Settings()
+def main():
+    conn = connect(DB_PATH)
+    stored = ingest_prices(conn, TICKERS, pause_seconds=SECONDS_BETWEEN_CALLS)
+    conn.close()
 
-    with Database(settings.db_path) as db:
-        stored = ingest_prices(
-            db, settings.tickers, pause_seconds=settings.seconds_between_calls
-        )
+    # Any ticker missing from the results failed to download.
+    failed = []
+    for ticker in TICKERS:
+        if ticker not in stored:
+            failed.append(ticker)
 
-    failed = [t for t in settings.tickers if t not in stored]
     if failed:
-        logging.error("Failed tickers: %s", ", ".join(failed))
-        return 1
-    logging.info("Done pulling all data.")
-    return 0
+        print("Failed tickers: " + ", ".join(failed))
+    else:
+        print("Done pulling all data.")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
