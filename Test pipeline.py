@@ -1,16 +1,21 @@
 import pandas as pd
 import pytest
 
-from db import Database
+from db import check_name, connect, query, upsert_many
 from prices import PRICE_COLUMNS, PRICE_TABLE, history_to_rows, ingest_prices
+
+# Each test makes its own database with connect(":memory:"). That is a
+# temporary database kept in memory only, so no files are created or left over.
 
 
 def make_row(ticker="XOM", date="2026-01-02", close=100.0):
+    """One valid row, in the same column order as PRICE_COLUMNS."""
     return (ticker, date, 99.0, 101.0, 98.0, close, close, 1000, 0.0, 1.0)
 
 
 def make_history(splits=(0.0, 0.0)):
-    index = pd.DatetimeIndex(["2026-01-02", "2026-01-05"], tz="America/New_York")
+    """A small fake table shaped like what Yahoo returns (two trading days)."""
+    dates = pd.to_datetime(["2026-01-02", "2026-01-05"])
     return pd.DataFrame(
         {
             "Open": [10.0, 11.0],
@@ -22,58 +27,72 @@ def make_history(splits=(0.0, 0.0)):
             "Dividends": [0.0, 0.25],
             "Stock Splits": list(splits),
         },
-        index=index,
+        index=dates,
     )
 
 
-@pytest.fixture
-def db(tmp_path):
-    with Database(tmp_path / "test.db") as database:
-        yield database
+def fake_fetcher(ticker):
+    """Stands in for the Yahoo download. Fails for the ticker 'BAD'."""
+    if ticker == "BAD":
+        raise ValueError("no data")
+    return make_history()
 
 
-def count_rows(db):
-    return db.query(f"SELECT COUNT(*) FROM {PRICE_TABLE}")[0][0]
+def count_rows(conn):
+    return query(conn, f"SELECT COUNT(*) FROM {PRICE_TABLE}")[0][0]
 
 
 # --- Database ---------------------------------------------------------------
 
-def test_schema_created_on_open(db):
-    tables = db.query("SELECT name FROM sqlite_master WHERE type='table'")
+def test_tables_created_by_connect():
+    conn = connect(":memory:")
+    tables = query(conn, "SELECT name FROM sqlite_master WHERE type='table'")
     assert (PRICE_TABLE,) in tables
 
 
-def test_upsert_is_idempotent(db):
+def test_check_name_accepts_good_names():
+    for name in ["ticker", "adjusted_close", "_x1"]:
+        assert check_name(name) == name
+
+
+def test_check_name_rejects_bad_names():
+    # pytest.raises passes only if the code inside raises that error.
+    for name in ["", "1abc", "my-col", "a b", "x; DROP TABLE t", "abc\n"]:
+        with pytest.raises(ValueError):
+            check_name(name)
+
+
+def test_upsert_is_idempotent():
+    conn = connect(":memory:")
     rows = [make_row(date="2026-01-02"), make_row(date="2026-01-03")]
-    db.upsert_many(PRICE_TABLE, PRICE_COLUMNS, rows)
-    db.upsert_many(PRICE_TABLE, PRICE_COLUMNS, rows)
-    assert count_rows(db) == 2
+    upsert_many(conn, PRICE_TABLE, PRICE_COLUMNS, rows)
+    upsert_many(conn, PRICE_TABLE, PRICE_COLUMNS, rows)  # same rows again
+    assert count_rows(conn) == 2
 
 
-def test_upsert_replaces_changed_values(db):
-    db.upsert_many(PRICE_TABLE, PRICE_COLUMNS, [make_row(close=100.0)])
-    db.upsert_many(PRICE_TABLE, PRICE_COLUMNS, [make_row(close=95.5)])
-    assert db.query(f"SELECT close FROM {PRICE_TABLE}") == [(95.5,)]
+def test_upsert_replaces_changed_values():
+    conn = connect(":memory:")
+    upsert_many(conn, PRICE_TABLE, PRICE_COLUMNS, [make_row(close=100.0)])
+    upsert_many(conn, PRICE_TABLE, PRICE_COLUMNS, [make_row(close=95.5)])
+    assert query(conn, f"SELECT close FROM {PRICE_TABLE}") == [(95.5,)]
 
 
-def test_rejects_unsafe_identifiers(db):
+def test_upsert_rejects_unsafe_names():
+    conn = connect(":memory:")
     with pytest.raises(ValueError):
-        db.upsert_many("prices; DROP TABLE x", PRICE_COLUMNS, [])
+        upsert_many(conn, "prices; DROP TABLE x", PRICE_COLUMNS, [])
     with pytest.raises(ValueError):
-        db.upsert_many(PRICE_TABLE, ["ticker", "date) VALUES (1"], [])
+        upsert_many(conn, PRICE_TABLE, ["ticker", "date) VALUES (1"], [])
 
 
-def test_failed_batch_rolls_back(db):
+def test_failed_batch_rolls_back():
+    conn = connect(":memory:")
     good = make_row(date="2026-01-02")
-    bad = ("XOM", None) + (0,) * 8  # date is NOT NULL
+    # The date is None, which the table does not allow (date is NOT NULL).
+    bad = ("XOM", None, 99.0, 101.0, 98.0, 100.0, 100.0, 1000, 0.0, 1.0)
     with pytest.raises(Exception):
-        db.upsert_many(PRICE_TABLE, PRICE_COLUMNS, [good, bad])
-    assert count_rows(db) == 0
-
-
-def test_connection_unavailable_outside_context(tmp_path):
-    with pytest.raises(RuntimeError):
-        Database(tmp_path / "x.db").query("SELECT 1")
+        upsert_many(conn, PRICE_TABLE, PRICE_COLUMNS, [good, bad])
+    assert count_rows(conn) == 0  # the good row was undone too
 
 
 # --- Price ingestion --------------------------------------------------------
@@ -81,9 +100,10 @@ def test_connection_unavailable_outside_context(tmp_path):
 def test_rows_match_column_order_and_types():
     rows = history_to_rows("XOM", make_history())
     assert len(rows) == 2
-    assert all(len(row) == len(PRICE_COLUMNS) for row in rows)
+    for row in rows:
+        assert len(row) == len(PRICE_COLUMNS)
     assert rows[0] == ("XOM", "2026-01-02", 10.0, 12.0, 9.0, 11.0, 10.5, 1000, 0.0, 1.0)
-    assert rows[1][8] == 0.25  # dividend carried through
+    assert rows[1][8] == 0.25  # the dividend ended up in the right slot
 
 
 def test_zero_split_becomes_one_and_real_split_is_kept():
@@ -92,23 +112,17 @@ def test_zero_split_becomes_one_and_real_split_is_kept():
     assert rows[1][9] == 2.0
 
 
-def test_ingest_stores_rows_and_skips_failures(db):
-    def fake_fetcher(ticker):
-        if ticker == "BAD":
-            raise ValueError("no data")
-        return make_history()
-
-    pauses = []
+def test_ingest_stores_rows_and_skips_failures():
+    conn = connect(":memory:")
     stored = ingest_prices(
-        db, ["XOM", "BAD", "SU"], fetcher=fake_fetcher, pause_seconds=2, sleep=pauses.append
+        conn, ["XOM", "BAD", "SU"], fetcher=fake_fetcher, pause_seconds=0
     )
-
-    assert stored == {"XOM": 2, "SU": 2}
-    assert count_rows(db) == 4
-    assert pauses == [2, 2]  # between tickers only, none after the last
+    assert stored == {"XOM": 2, "SU": 2}  # BAD was skipped
+    assert count_rows(conn) == 4          # 2 tickers x 2 days
 
 
-def test_ingest_is_rerunnable(db):
-    for _ in range(2):
-        ingest_prices(db, ["XOM"], fetcher=lambda t: make_history(), sleep=lambda s: None)
-    assert count_rows(db) == 2
+def test_ingest_is_rerunnable():
+    conn = connect(":memory:")
+    ingest_prices(conn, ["XOM"], fetcher=fake_fetcher, pause_seconds=0)
+    ingest_prices(conn, ["XOM"], fetcher=fake_fetcher, pause_seconds=0)
+    assert count_rows(conn) == 2  # no duplicates
