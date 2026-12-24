@@ -41,3 +41,19 @@ def test_positive_and_negative_headlines_score_correctly():
     assert score_headline("Exxon reports record profit, great quarter") > 0.3
     assert score_headline("Refinery fire causes terrible losses") < -0.3
 
+
+
+def test_articles_to_rows_converts_scores_and_skips_incomplete():
+    published = datetime(2026, 1, 5, 15, 0, tzinfo=timezone.utc)
+    articles = [
+        {"id": 1, "datetime": int(published.timestamp()), "headline": "Great news, record profit",
+         "summary": "s", "source": "Wire", "url": "u"},
+        {"id": 2, "datetime": int(published.timestamp()), "headline": ""},  # no headline
+        {"datetime": int(published.timestamp()), "headline": "No id"},      # no id
+    ]
+    rows = articles_to_rows("XOM", articles)
+    assert len(rows) == 1
+    assert len(rows[0]) == len(NEWS_COLUMNS)
+    assert rows[0][:3] == ("XOM", 1, "2026-01-05 15:00:00")
+    assert rows[0][7] > 0  # the headline is positive
+

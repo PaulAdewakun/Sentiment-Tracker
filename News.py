@@ -59,3 +59,31 @@ def fetch_company_news(ticker, start, end, api_key):
     if not isinstance(articles, list):
         raise ValueError(f"Unexpected reply from Finnhub: {articles}")
     return articles
+
+
+def articles_to_rows(ticker, articles):
+    """Turn Finnhub's articles into a list of tuples, scoring each headline."""
+    rows = []
+    for article in articles:
+        headline = article.get("headline")
+        article_id = article.get("id")
+        timestamp = article.get("datetime")  # seconds since 1970, in UTC
+
+        # Skip any article that is missing something we can't do without.
+        if not headline or article_id is None or not timestamp:
+            continue
+
+        published_at = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+
+        rows.append((
+            ticker,
+            article_id,
+            published_at.strftime("%Y-%m-%d %H:%M:%S"),
+            headline,
+            article.get("summary", ""),
+            article.get("source", ""),
+            article.get("url", ""),
+            score_headline(headline),
+        ))
+    return rows
+
