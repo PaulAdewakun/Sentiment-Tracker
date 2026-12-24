@@ -87,3 +87,17 @@ def articles_to_rows(ticker, articles):
         ))
     return rows
 
+
+def date_windows(start, end, days=WINDOW_DAYS):
+    """Split start..end (both dates) into consecutive ranges of up to `days` days.
+
+    Returns a list of (window_start, window_end) pairs as "YYYY-MM-DD" text.
+    """
+    windows = []
+    window_start = start
+    while window_start <= end:
+        window_end = min(window_start + timedelta(days=days - 1), end)
+        windows.append((window_start.isoformat(), window_end.isoformat()))
+        window_start = window_end + timedelta(days=1)
+    return windows
+

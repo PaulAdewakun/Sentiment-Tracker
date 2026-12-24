@@ -42,6 +42,16 @@ def test_positive_and_negative_headlines_score_correctly():
     assert score_headline("Refinery fire causes terrible losses") < -0.3
 
 
+# --- News --------------------------------------------------------------------
+
+def test_date_windows_cover_the_range_without_gaps():
+    windows = date_windows(date(2026, 1, 1), date(2026, 1, 20))
+    assert windows == [
+        ("2026-01-01", "2026-01-07"),
+        ("2026-01-08", "2026-01-14"),
+        ("2026-01-15", "2026-01-20"),
+    ]
+    
 
 def test_articles_to_rows_converts_scores_and_skips_incomplete():
     published = datetime(2026, 1, 5, 15, 0, tzinfo=timezone.utc)
