@@ -32,3 +32,12 @@ from sentiment import score_headline
 
 # --- Fake data helpers -------------------------------------------------------
 
+
+
+
+# --- Sentiment ---------------------------------------------------------------
+
+def test_positive_and_negative_headlines_score_correctly():
+    assert score_headline("Exxon reports record profit, great quarter") > 0.3
+    assert score_headline("Refinery fire causes terrible losses") < -0.3
+
