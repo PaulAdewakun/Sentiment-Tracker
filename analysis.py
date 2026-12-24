@@ -74,3 +74,26 @@ def trading_day_for(published_at, trading_days):
     if position == len(trading_days):
         return None
     return trading_days[position]
+
+
+def daily_sentiment(article_pairs, trading_days):
+    """Average the headline scores for each trading day.
+
+    article_pairs is a list of (published_at, sentiment) pairs.
+    Returns a table with one row per day that had news: the average
+    sentiment and the number of articles.
+    """
+    rows = []
+    for published_at, sentiment in article_pairs:
+        day = trading_day_for(published_at, trading_days)
+        if day is not None:
+            rows.append((day, sentiment))
+
+    if not rows:
+        return pd.DataFrame({"sentiment": [], "articles": []}, index=pd.DatetimeIndex([]))
+
+    scores = pd.DataFrame(rows, columns=["date", "sentiment"])
+    grouped = scores.groupby("date")["sentiment"]
+    daily = pd.DataFrame({"sentiment": grouped.mean(), "articles": grouped.count()})
+    daily.index = pd.to_datetime(daily.index)
+    return daily

@@ -183,3 +183,15 @@ def test_friday_after_close_and_weekends_roll_to_monday():
 
 def test_article_newer_than_the_last_price_is_dropped():
     assert trading_day_for("2026-01-06 22:00:00", TRADING_DAYS) is None
+
+
+def test_daily_sentiment_averages_and_counts():
+    pairs = [
+        ("2026-01-05 15:00:00", 0.5),
+        ("2026-01-05 16:00:00", -0.1),
+        ("2026-01-06 15:00:00", 0.2),
+    ]
+    daily = daily_sentiment(pairs, TRADING_DAYS)
+    assert len(daily) == 2
+    assert daily.loc["2026-01-05", "sentiment"] == pytest.approx(0.2)
+    assert daily.loc["2026-01-05", "articles"] == 2
