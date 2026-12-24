@@ -101,3 +101,63 @@ def date_windows(start, end, days=WINDOW_DAYS):
         window_start = window_end + timedelta(days=1)
     return windows
 
+
+def latest_news_date(conn, ticker):
+    """The date of the newest saved article for a ticker, or None if there are none."""
+    result = query(conn, "SELECT MAX(published_at) FROM news_articles WHERE ticker = ?", (ticker,))
+    newest = result[0][0]
+    if newest is None:
+        return None
+    return date.fromisoformat(newest[:10])  # keep just "YYYY-MM-DD"
+
+
+def ingest_news(conn, tickers, api_key, fetcher=fetch_company_news,
+                pause_seconds=1.1, days_back=365, today=None):
+    """Download and save news for every ticker. Returns {ticker: articles saved}.
+
+    The first run goes back `days_back` days. Later runs only download what is
+    new since the newest saved article. Finnhub's free plan allows 60 requests
+    a minute, so we pause between requests.
+
+    fetcher is the function used to download. It defaults to the real one, but
+    the tests hand in a fake so they don't need the internet or a key.
+    today is only set by the tests, so that they don't depend on the real date.
+    """
+    if today is None:
+        today = date.today()
+
+    stored = {}
+
+    for ticker in tickers:
+        latest = latest_news_date(conn, ticker)
+        if latest is None:
+            start = today - timedelta(days=days_back)
+        else:
+            start = latest - timedelta(days=1)  # overlap a day so nothing is missed
+
+        windows = date_windows(start, today)
+        print(f"{ticker}: downloading news in {len(windows)} request(s)...")
+
+        total = 0
+        for window_start, window_end in windows:
+            try:
+                articles = fetcher(ticker, window_start, window_end, api_key)
+            except PermissionError:
+                raise  # a bad key fails every request, so stop everything here
+            except Exception as error:  # any other problem: skip this one week
+                print(f"  Failed {ticker} {window_start} to {window_end}: {error}")
+                time.sleep(pause_seconds)
+                continue
+
+            if len(articles) >= MAX_ARTICLES_PER_CALL:
+                print(f"  Warning: {ticker} {window_start} to {window_end} returned "
+                      f"{len(articles)} articles, so some may be missing.")
+
+            rows = articles_to_rows(ticker, articles)
+            total += upsert_many(conn, NEWS_TABLE, NEWS_COLUMNS, rows)
+            time.sleep(pause_seconds)
+
+        stored[ticker] = total
+        print(f"Stored {total} articles for {ticker}")
+
+    return stored

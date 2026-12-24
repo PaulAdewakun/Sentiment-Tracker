@@ -33,6 +33,32 @@ from sentiment import score_headline
 # --- Fake data helpers -------------------------------------------------------
 
 
+def fake_news_fetcher(ticker, start, end, api_key):
+    """Stands in for Finnhub: one article per week, with an id built from the date."""
+    if start == "2026-01-08":
+        raise ValueError("simulated failure")
+    published = datetime.strptime(start + " 15:00:00", "%Y-%m-%d %H:%M:%S")
+    published = published.replace(tzinfo=timezone.utc)
+    return [{
+        "id": int(start.replace("-", "")),
+        "datetime": int(published.timestamp()),
+        "headline": "Record profits, great results",
+        "summary": "",
+        "source": "FakeWire",
+        "url": "",
+    }]
+
+
+def bad_key_fetcher(ticker, start, end, api_key):
+    raise PermissionError("bad key")
+
+
+def saved_article_ids(conn):
+    rows = query(conn, "SELECT article_id FROM news_articles ORDER BY article_id")
+    ids = []
+    for row in rows:
+        ids.append(row[0])
+    return ids
 
 
 # --- Sentiment ---------------------------------------------------------------
@@ -51,7 +77,7 @@ def test_date_windows_cover_the_range_without_gaps():
         ("2026-01-08", "2026-01-14"),
         ("2026-01-15", "2026-01-20"),
     ]
-    
+
 
 def test_articles_to_rows_converts_scores_and_skips_incomplete():
     published = datetime(2026, 1, 5, 15, 0, tzinfo=timezone.utc)
