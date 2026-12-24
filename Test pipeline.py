@@ -33,6 +33,45 @@ from sentiment import score_headline
 # --- Fake data helpers -------------------------------------------------------
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 def fake_news_fetcher(ticker, start, end, api_key):
     """Stands in for Finnhub: one article per week, with an id built from the date."""
     if start == "2026-01-08":
@@ -93,3 +132,54 @@ def test_articles_to_rows_converts_scores_and_skips_incomplete():
     assert rows[0][:3] == ("XOM", 1, "2026-01-05 15:00:00")
     assert rows[0][7] > 0  # the headline is positive
 
+
+def test_ingest_news_saves_articles_and_skips_failed_weeks():
+    conn = connect(":memory:")
+    stored = ingest_news(
+        conn, ["XOM"], "key", fetcher=fake_news_fetcher,
+        pause_seconds=0, days_back=14, today=date(2026, 1, 15),
+    )
+    # Three weekly requests (Jan 1, 8 and 15). The Jan 8 week fails and is skipped.
+    assert stored == {"XOM": 2}
+    assert saved_article_ids(conn) == [20260101, 20260115]
+
+
+def test_ingest_news_continues_from_the_newest_saved_article():
+    conn = connect(":memory:")
+    ingest_news(conn, ["XOM"], "key", fetcher=fake_news_fetcher,
+                pause_seconds=0, days_back=14, today=date(2026, 1, 15))
+    # Newest saved article is from Jan 15, so the next run starts at Jan 14.
+    ingest_news(conn, ["XOM"], "key", fetcher=fake_news_fetcher,
+                pause_seconds=0, days_back=14, today=date(2026, 1, 22))
+    assert saved_article_ids(conn) == [20260101, 20260114, 20260115, 20260121]
+
+
+def test_bad_api_key_stops_the_whole_download():
+    conn = connect(":memory:")
+    with pytest.raises(PermissionError):
+        ingest_news(conn, ["XOM", "SU"], "key", fetcher=bad_key_fetcher,
+                    pause_seconds=0, today=date(2026, 1, 15))
+
+
+# --- Analysis ----------------------------------------------------------------
+
+TRADING_DAYS = ["2026-01-02", "2026-01-05", "2026-01-06"]  # Fri, Mon, Tue
+
+
+def test_article_before_the_close_counts_for_the_same_day():
+    # 15:00 UTC is 10:00 am in New York.
+    assert trading_day_for("2026-01-05 15:00:00", TRADING_DAYS) == "2026-01-05"
+
+
+def test_article_after_the_close_counts_for_the_next_trading_day():
+    # 22:00 UTC is 5:00 pm in New York, after the 4 pm close.
+    assert trading_day_for("2026-01-05 22:00:00", TRADING_DAYS) == "2026-01-06"
+
+
+def test_friday_after_close_and_weekends_roll_to_monday():
+    assert trading_day_for("2026-01-02 22:00:00", TRADING_DAYS) == "2026-01-05"  # Friday evening
+    assert trading_day_for("2026-01-03 15:00:00", TRADING_DAYS) == "2026-01-05"  # Saturday
+
+
+def test_article_newer_than_the_last_price_is_dropped():
+    assert trading_day_for("2026-01-06 22:00:00", TRADING_DAYS) is None

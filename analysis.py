@@ -1,0 +1,76 @@
+"""MODEL: turn prices and scored headlines into daily sentiment and lag correlations.
+
+Every function here is "pure": data goes in, data comes out. There is no
+database, no internet and no screen code in this file.
+
+The research question: does sentiment lead price, follow it, or neither?
+    - "Sentiment leads price": does today's sentiment line up with the price
+      move over the NEXT 1, 3 or 5 trading days?
+    - "Price leads sentiment": does today's sentiment line up with the price
+      move over the PREVIOUS 1, 3 or 5 trading days?
+"""
+
+import math
+from bisect import bisect_left
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+LAGS = [1, 3, 5]          # how many trading days ahead / behind to compare
+MIN_PAIRS = 10            # don't report a correlation built on fewer days than this
+
+NEW_YORK = ZoneInfo("America/New_York")
+MARKET_CLOSE_HOUR = 16    # the US market closes at 4 pm New York time
+
+SENTIMENT_LEADS = "Sentiment leads price"
+PRICE_LEADS = "Price leads sentiment"
+
+
+# --- Prices -----------------------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# --- Sentiment --------------------------------------------------------------
+
+def trading_day_for(published_at, trading_days):
+    """Which trading day should an article count towards?
+
+    published_at is UTC text like "2026-01-05 15:00:00". trading_days is a
+    sorted list of "YYYY-MM-DD" text. Rules:
+      - Published before the 4 pm New York close: counts for that day.
+      - Published after the close: the market can only react the next day.
+      - Weekends and holidays roll forward to the next trading day.
+    Returns None if the article is newer than the last trading day we have.
+    """
+    utc_time = datetime.strptime(published_at, "%Y-%m-%d %H:%M:%S")
+    utc_time = utc_time.replace(tzinfo=timezone.utc)
+    new_york_time = utc_time.astimezone(NEW_YORK)
+
+    day = new_york_time.date()
+    if new_york_time.hour >= MARKET_CLOSE_HOUR:
+        day = day + timedelta(days=1)
+
+    # bisect_left finds the first trading day that is on or after `day`.
+    position = bisect_left(trading_days, day.isoformat())
+    if position == len(trading_days):
+        return None
+    return trading_days[position]
