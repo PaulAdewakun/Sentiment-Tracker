@@ -195,3 +195,10 @@ def test_daily_sentiment_averages_and_counts():
     assert len(daily) == 2
     assert daily.loc["2026-01-05", "sentiment"] == pytest.approx(0.2)
     assert daily.loc["2026-01-05", "articles"] == 2
+
+
+def test_price_table_forward_and_past_moves():
+    prices = price_table([("2026-01-05", 100.0), ("2026-01-06", 110.0), ("2026-01-07", 121.0)])
+    assert prices["forward_1d"].iloc[0] == pytest.approx(0.10)
+    assert prices["past_1d"].iloc[1] == pytest.approx(0.10)
+    assert pd.isna(prices["forward_1d"].iloc[2])  # no later day to compare with

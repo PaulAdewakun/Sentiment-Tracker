@@ -29,24 +29,24 @@ PRICE_LEADS = "Price leads sentiment"
 
 # --- Prices -----------------------------------------------------------------
 
+def price_table(price_rows):
+    """Build a table of adjusted closes plus the 1/3/5-day moves around each day.
 
+    price_rows is a list of (date_text, adjusted_close) pairs, oldest first.
+    forward_3d is the % move from today's close to the close 3 trading days later.
+    past_3d is the % move from the close 3 trading days ago to today's close.
+    """
+    prices = pd.DataFrame(price_rows, columns=["date", "adjusted_close"])
+    prices["date"] = pd.to_datetime(prices["date"])
+    prices = prices.set_index("date")
 
+    for lag in LAGS:
+        later_close = prices["adjusted_close"].shift(-lag)   # the close `lag` rows ahead
+        earlier_close = prices["adjusted_close"].shift(lag)  # the close `lag` rows back
+        prices[f"forward_{lag}d"] = later_close / prices["adjusted_close"] - 1
+        prices[f"past_{lag}d"] = prices["adjusted_close"] / earlier_close - 1
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    return prices
 
 
 # --- Sentiment --------------------------------------------------------------
