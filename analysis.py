@@ -97,3 +97,51 @@ def daily_sentiment(article_pairs, trading_days):
     daily = pd.DataFrame({"sentiment": grouped.mean(), "articles": grouped.count()})
     daily.index = pd.to_datetime(daily.index)
     return daily
+
+
+# --- Lag correlations -------------------------------------------------------
+
+def lag_correlations(prices, sentiment, lags=LAGS):
+    """Measure how daily sentiment lines up with price moves.
+
+    Only days that have both a price and at least one article are used. Days
+    without news are left out, not counted as zero.
+
+    Returns a list of dictionaries, one per direction and lag, each holding:
+    direction, lag, correlation (None if too few days), pairs (days used), and
+    beyond_chance (a rough test that the result is bigger than luck would give).
+    """
+    joined = prices.join(sentiment, how="inner")
+    results = []
+
+    for lag in lags:
+        comparisons = [
+            (SENTIMENT_LEADS, f"forward_{lag}d"),
+            (PRICE_LEADS, f"past_{lag}d"),
+        ]
+        for direction, column in comparisons:
+            both = joined[["sentiment", column]].dropna()
+            pairs = len(both)
+
+            correlation = None
+            if pairs >= MIN_PAIRS:
+                correlation = float(both["sentiment"].corr(both[column]))
+                if math.isnan(correlation):
+                    correlation = None
+
+            beyond_chance = False
+            if correlation is not None:
+                # Rule of thumb: |r| above 2/sqrt(n) is unlikely to be luck.
+                # Overlapping 3- and 5-day windows share days, so each day
+                # counts for less: dividing n by the lag makes the test stricter.
+                beyond_chance = abs(correlation) > 2 / math.sqrt(pairs / lag)
+
+            results.append({
+                "direction": direction,
+                "lag": lag,
+                "correlation": correlation,
+                "pairs": pairs,
+                "beyond_chance": beyond_chance,
+            })
+
+    return results

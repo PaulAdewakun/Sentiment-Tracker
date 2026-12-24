@@ -32,18 +32,18 @@ from sentiment import score_headline
 
 # --- Fake data helpers -------------------------------------------------------
 
+def make_trading_days(count=60):
+    """Weekdays starting Monday 2026-01-05, as "YYYY-MM-DD" text."""
+    days = pd.bdate_range("2026-01-05", periods=count)
+    return [day.strftime("%Y-%m-%d") for day in days]
 
 
-
-
-
-
-
-
-
-
-
-
+def make_sentiments(count=60):
+    """A repeatable, varied list of sentiment scores between -1 and +1."""
+    scores = []
+    for i in range(count):
+        scores.append(((i * 37) % 21 - 10) / 10)
+    return scores
 
 
 
@@ -202,3 +202,24 @@ def test_price_table_forward_and_past_moves():
     assert prices["forward_1d"].iloc[0] == pytest.approx(0.10)
     assert prices["past_1d"].iloc[1] == pytest.approx(0.10)
     assert pd.isna(prices["forward_1d"].iloc[2])  # no later day to compare with
+
+
+def test_lag_correlation_finds_a_planted_one_day_lead():
+    days = make_trading_days()
+    sentiments = make_sentiments()
+    price = 100.0
+    price_rows = []
+    article_pairs = []
+    for i, day in enumerate(days):
+        price_rows.append((day, price))
+        article_pairs.append((day + " 15:00:00", sentiments[i]))
+        price = price * (1 + 0.01 * sentiments[i])
+
+    results = lag_correlations(price_table(price_rows), daily_sentiment(article_pairs, days))
+
+    lead_one_day = None
+    for result in results:
+        if result["direction"] == SENTIMENT_LEADS and result["lag"] == 1:
+            lead_one_day = result
+    assert lead_one_day["correlation"] > 0.99
+    assert lead_one_day["beyond_chance"] is True
